@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>視線スパイク検証 - サングラスの向こうに(仮)</title>
+<style>
+  :root{ --ink:#0b0e13; --panel:#131a24; --line:#26323f; --safe:#3fd07a; --danger:#e0503f; --fog:#8fa7b3; --amber:#e8b25a; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--ink); color:#dfeaf0;
+    font-family:"Hiragino Kaku Gothic ProN",-apple-system,system-ui,sans-serif; overflow:hidden; }
+  #stage{ position:fixed; inset:0; }
+  /* 中央ゾーン=彼女/サングラス範囲 */
+  #centerZone{ position:absolute; left:50%; top:50%; width:200px; height:200px;
+    transform:translate(-50%,-50%); border-radius:50%;
+    border:4px solid var(--safe); box-shadow:0 0 40px rgba(63,208,122,.35), inset 0 0 30px rgba(63,208,122,.15);
+    display:flex; align-items:center; justify-content:center; transition:border-color .1s, box-shadow .1s; }
+  #centerZone .face{ font-size:64px; filter:grayscale(.1); }
+  #centerZone.danger{ border-color:var(--danger); box-shadow:0 0 50px rgba(224,80,63,.55), inset 0 0 30px rgba(224,80,63,.25); }
+  /* 視線ドット */
+  #gazeDot{ position:absolute; width:22px; height:22px; border-radius:50%; background:rgba(232,178,90,.85);
+    box-shadow:0 0 16px rgba(232,178,90,.7); transform:translate(-50%,-50%); pointer-events:none; transition:background .1s; z-index:5; }
+  /* 誘惑(画面端の動くもの) */
+  .lure{ position:absolute; font-size:40px; opacity:.9; pointer-events:none; z-index:3; }
+  /* HUD */
+  #hud{ position:absolute; top:14px; left:14px; right:14px; display:flex; justify-content:space-between; gap:12px; z-index:8; pointer-events:none; }
+  .card{ background:rgba(10,14,20,.72); border:1px solid var(--line); border-radius:10px; padding:8px 14px; font-size:13px; letter-spacing:.04em; }
+  .card b{ font-size:20px; }
+  #status{ font-weight:900; }
+  #status.safe{ color:var(--safe); } #status.danger{ color:var(--danger); }
+  #meterWrap{ position:absolute; left:50%; bottom:70px; transform:translateX(-50%); width:min(70vw,420px); z-index:8; }
+  #meterLabel{ font-size:11px; color:var(--fog); text-align:center; margin-bottom:4px; letter-spacing:.1em; }
+  #progress{ height:12px; background:#0e1620; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  #progressBar{ height:100%; width:0%; background:linear-gradient(90deg,#2b7a4b,var(--safe)); transition:width .1s; }
+  #danger-fill{ position:absolute; left:50%; bottom:96px; transform:translateX(-50%); width:min(70vw,420px); height:10px; background:#1a0e0e; border:1px solid #3a1c1c; border-radius:6px; overflow:hidden; z-index:8; }
+  #dangerBar{ height:100%; width:0%; background:linear-gradient(90deg,#7a2b2b,var(--danger)); }
+  /* オーバーレイ(開始/較正/結果) */
+  #overlay{ position:absolute; inset:0; background:rgba(8,11,16,.94); z-index:20; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; text-align:center; padding:24px; }
+  #overlay h1{ font-size:22px; margin:0; letter-spacing:.06em; }
+  #overlay p{ max-width:560px; color:var(--fog); line-height:1.7; font-size:14px; margin:4px 0; }
+  button{ background:var(--amber); color:#2a1c00; border:none; border-radius:10px; padding:14px 32px; font-size:16px; font-weight:800; cursor:pointer; letter-spacing:.05em; }
+  button:hover{ filter:brightness(1.05); }
+  .cal-dot{ position:absolute; width:34px; height:34px; border-radius:50%; background:var(--amber); box-shadow:0 0 18px rgba(232,178,90,.7); cursor:pointer; z-index:25;
+    display:flex; align-items:center; justify-content:center; color:#2a1c00; font-weight:900; font-size:13px; transform:translate(-50%,-50%); }
+  .note{ font-size:12px; color:#5f7d79; }
+  #webgazerVideoContainer{ opacity:.28 !important; }  /* カメラプレビューを薄く隅に */
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="centerZone"><span class="face" id="face">🙂</span></div>
+  <div id="gazeDot" style="left:-100px;top:-100px"></div>
+  <div id="hud">
+    <div class="card">状態: <span id="status" class="safe">SAFE</span></div>
+    <div class="card">帰路: <b id="pct">0</b>%</div>
+    <div class="card">犠牲者: <b id="kills">0</b>人 / スコア <b id="score">0</b></div>
+  </div>
+  <div id="danger-fill"><div id="dangerBar"></div></div>
+  <div id="meterWrap"><div id="meterLabel">家までの道のり（中央を見続けると進む）</div><div id="progress"><div id="progressBar"></div></div></div>
+</div>
+
+<div id="overlay">
+  <h1>👓 サングラスの向こうに（技術スパイク）</h1>
+  <p>目からレーザーが出る君は、鼻の上の小さなサングラス越しだけは安全。<b>画面中央の彼女（サングラス範囲）を見続けて</b>、家まで歩き切れ。視線を外すと彼女が爆散。通行人を見てしまうと焼いてしまう（スコア減）。</p>
+  <p class="note">※これはWebカメラ視線推定(WebGazer.js)が「中央を見てるか/外したか」をゲームになる精度で取れるかの検証版です。カメラ許可が要ります。明るい部屋・顔が正面・カメラとの距離50cm前後が安定します。</p>
+  <p class="note">手順: ①「カメラ開始」→許可 ②較正(9つの点を<b>見ながらクリック</b>) ③プレイ</p>
+  <div id="ovBtns"><button id="startBtn">カメラ開始</button></div>
+  <p class="note" id="loadMsg"></p>
+</div>
+
+<script src="https://webgazer.cs.brown.edu/webgazer.js"></script>
+<script>
+(function(){
+  "use strict";
+  var overlay=document.getElementById('overlay'), ovBtns=document.getElementById('ovBtns'),
+      startBtn=document.getElementById('startBtn'), loadMsg=document.getElementById('loadMsg'),
+      gazeDot=document.getElementById('gazeDot'), centerZone=document.getElementById('centerZone'),
+      statusEl=document.getElementById('status'), face=document.getElementById('face'),
+      progressBar=document.getElementById('progressBar'), pct=document.getElementById('pct'),
+      dangerBar=document.getElementById('dangerBar'), killsEl=document.getElementById('kills'), scoreEl=document.getElementById('score');
+
+  // === 調整パラメータ(検証しながら変える) ===
+  var CENTER_RADIUS = 130;      // 中央ゾーン半径(px)。判定の甘さ。大きいほど易しい
+  var GRACE_MS = 700;           // 外れてから彼女爆散までの猶予(即死やけど反射で戻せる余白)
+  var WALK_SEC = 40;            // 家まで(中央を見続けた累計秒)
+  var SMOOTH = 0.35;            // 視線の平滑化(0-1・大きいほど機敏だがブレる)
+
+  var gx=window.innerWidth/2, gy=window.innerHeight/2;
+  var playing=false, offMs=0, walked=0, kills=0, lastT=0, killedThisFrame={};
+  var lures=[];
+
+  // 中央ゾーン位置
+  function centerPos(){ return {x:window.innerWidth/2, y:window.innerHeight/2}; }
+
+  // === 較正 ===
+  var calPoints=[[10,15],[50,15],[90,15],[10,50],[50,50],[90,50],[10,85],[50,85],[90,85]];
+  var calIdx=0, calClicks=0;
+  function startCalibration(){
+    overlay.innerHTML='<h1>較正</h1><p>光る点を<b>見つめながらクリック</b>してください（各点まで進みます）。9点で完了。</p>';
+    placeCalDot();
+  }
+  function placeCalDot(){
+    var old=document.querySelector('.cal-dot'); if(old) old.remove();
+    if(calIdx>=calPoints.length){ finishCalibration(); return; }
+    var p=calPoints[calIdx];
+    var d=document.createElement('div'); d.className='cal-dot';
+    d.style.left=p[0]+'vw'; d.style.top=p[1]+'vh'; d.textContent=(calIdx+1);
+    d.onclick=function(){ calIdx++; placeCalDot(); };
+    document.body.appendChild(d);
+  }
+  function finishCalibration(){
+    overlay.innerHTML='<h1>準備OK</h1><p>画面中央の彼女(🙂)を見続けて。外すと爆散、通行人を見ると焼く。家まで歩き切れ。</p><div><button id="playBtn">スタート</button></div>';
+    document.getElementById('playBtn').onclick=function(){ overlay.style.display='none'; startPlay(); };
+  }
+
+  // === WebGazer開始 ===
+  startBtn.onclick=function(){
+    loadMsg.textContent='カメラ起動中…（許可ダイアログでOKを押してください）';
+    if(typeof webgazer==='undefined'){ loadMsg.textContent='WebGazerの読み込みに失敗。ネット接続を確認して再読み込みしてください。'; return; }
+    webgazer.setRegression('ridge')
+      .setGazeListener(function(data){ if(!data) return; onGaze(data.x, data.y); })
+      .begin().then(function(){
+        webgazer.showVideoPreview(true).showPredictionPoints(false).applyKalmanFilter(true);
+        startCalibration();
+      }).catch(function(e){ loadMsg.textContent='カメラ開始エラー: '+e.message+'（file://だとカメラ不可の場合あり→下の注記参照）'; });
+  };
+
+  function onGaze(x,y){
+    gx += (x-gx)*SMOOTH; gy += (y-gy)*SMOOTH;
+    gazeDot.style.left=gx+'px'; gazeDot.style.top=gy+'px';
+  }
+
+  // === 誘惑(通行人＆画面端の動くもの) ===
+  var LURE_EMOJI=['🐈','🎈','🦋','🚴','🐕','🌸','📣','✨'];
+  function spawnLure(){
+    var side=Math.floor(Math.random()*4);
+    var el=document.createElement('div'); el.className='lure';
+    el.textContent=LURE_EMOJI[Math.floor(Math.random()*LURE_EMOJI.length)];
+    var isPerson = Math.random()<0.5; // 半分は通行人(見ると焼死)扱い
+    if(isPerson){ el.textContent='🧍'; el.dataset.person='1'; }
+    var y=(side===0)?5:(side===1)?95:(10+Math.random()*80);
+    var x=(side===2)?5:(side===3)?95:(10+Math.random()*80);
+    el.style.left=x+'vw'; el.style.top=y+'vh';
+    el.dataset.born=performance.now();
+    document.getElementById('stage').appendChild(el);
+    lures.push(el);
+    setTimeout(function(){ var i=lures.indexOf(el); if(i>=0)lures.splice(i,1); el.remove(); }, 3500);
+  }
+
+  function startPlay(){ playing=true; walked=0; kills=0; offMs=0; lastT=performance.now();
+    requestAnimationFrame(loop); spawnTimer=setInterval(spawnLure, 1400); }
+  var spawnTimer=null;
+
+  function endGame(win){
+    playing=false; clearInterval(spawnTimer);
+    var score = -kills;
+    overlay.style.display='flex';
+    overlay.innerHTML = '<h1>'+(win?'🏠 帰宅成功':'💥 彼女、爆散…')+'</h1>'+
+      '<p>犠牲者: '+kills+'人 ／ スコア: '+score+(win&&kills===0?'（PERFECT! 誰も焼かず帰宅）':'')+'</p>'+
+      '<div><button id="againBtn">もう一度</button></div>'+
+      '<p class="note">検証メモ: 中央判定は安定してた？ 半径'+CENTER_RADIUS+'px・猶予'+GRACE_MS+'ms・平滑'+SMOOTH+' は上のパラメータで即調整できます。</p>';
+    document.getElementById('againBtn').onclick=function(){ overlay.style.display='none';
+      document.querySelectorAll('.lure').forEach(function(l){l.remove();}); lures=[]; startPlay(); };
+  }
+
+  function loop(t){
+    if(!playing) return;
+    var dt=t-lastT; lastT=t;
+    var c=centerPos();
+    var dist=Math.hypot(gx-c.x, gy-c.y);
+    var inside = dist <= CENTER_RADIUS;
+
+    // 状態表示
+    if(inside){ statusEl.textContent='SAFE'; statusEl.className='safe'; centerZone.classList.remove('danger'); face.textContent='🙂';
+      offMs=Math.max(0, offMs-dt*2); walked += dt/1000; gazeDot.style.background='rgba(232,178,90,.85)';
+    } else { statusEl.textContent='外れてる!'; statusEl.className='danger'; centerZone.classList.add('danger'); face.textContent='😨';
+      offMs += dt; gazeDot.style.background='rgba(224,80,63,.9)';
+      // 通行人を見てるか(視線ドット近くに通行人)→焼死
+      lures.forEach(function(el){
+        if(el.dataset.person!=='1' || el.dataset.dead) return;
+        var r=el.getBoundingClientRect(); var ex=r.left+r.width/2, ey=r.top+r.height/2;
+        if(Math.hypot(gx-ex, gy-ey) < 70){ el.dataset.dead='1'; el.textContent='🔥'; kills++; killsEl.textContent=kills; scoreEl.textContent=(-kills); }
+      });
+    }
+    // メーター
+    dangerBar.style.width = Math.min(100, offMs/GRACE_MS*100)+'%';
+    var p = Math.min(100, walked/WALK_SEC*100);
+    progressBar.style.width=p+'%'; pct.textContent=Math.floor(p);
+
+    if(offMs>=GRACE_MS){ endGame(false); return; }
+    if(walked>=WALK_SEC){ endGame(true); return; }
+    requestAnimationFrame(loop);
+  }
+})();
+</script>
+</body>
+</html>
